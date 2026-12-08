@@ -8,6 +8,7 @@ export default {
       client: 'fetch',
       mock: false,
       baseUrl: 'https://api.spotify.com/v1',
+      clean: true,
     },
     input: {
       target: './openapi.json',

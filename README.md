@@ -1,39 +1,45 @@
-# Dojo Blind Test
+# Cas d'étude Theodo — OpenAPI → TypeScript Code Generation
 
-## Contexte
+Complete implementation of the CentraleSupélec MDE industrial case study with Theodo ([CasEtude](https://wdi.centralesupelec.fr/mde/CasEtude/)), applying MDE model-to-text (M2T) code generation to a Spotify Blind-Test React/TypeScript web app using the [OpenAPI](https://www.openapis.org/) specification.
 
-Ce repository a été créé pour le dojo du 11/04/2023. C'est une mise à jour du fameux "blind test Spotify".
+## What Was Completed
 
-## Le résultat
+### Part 1 — Custom M2T Generator (`scripts/generate-spotify-client.js`)
+Generates TypeScript types for all 90 schemas in `openapi.json` into `src/lib/spotify/model/`:
+- **Simple types:** `number` / `integer` → `number`, `string` → `string`, `boolean` → `boolean` (e.g. `Key.ts`, `Tempo.ts`)
+- **Structured objects & required fields:** `type: "object"` with `properties` and `required` (`?` for optional fields; safe fallback `Record<string, unknown>` when `properties` is absent — e.g. `AuthorObject.ts`, `ImageObject.ts`)
+- **Cross-file type imports (`$ref`):** resolves `#/components/schemas/<Name>`, deduplicates imports via a `Set`, avoids self-imports (e.g. `AudioFeaturesObject.ts`)
+- **Arrays (`type: "array"`):** recursive `items` resolution (`string[]`, `ImageObject[]` — e.g. `AlbumBase.ts`)
+- **Union types (`oneOf`):** parenthesized unions `(A | B)` so array precedence `(TrackObject | EpisodeObject)[]` is preserved (e.g. `QueueObject.ts`)
+- **Intersection types (`allOf`):** combines schemas with `&`, checked before `type: "object"` so schemas carrying both `type: "object"` and `allOf` resolve cleanly (e.g. `AudiobookObject.ts`)
+- **Enumerations (`enum`):** string literal unions `"market" | "product" | "explicit"` (e.g. `AlbumRestrictionObject.ts`)
 
-![Dojo Blind Test](./public/dojo.png)
+### Part 2 — Library-Based M2T Generator (`Orval`) & App Integration
+- Installed `orval` and ran `npx orval` (configured in `orval.config.ts`) to generate typed API clients in `src/lib/spotify/api/` and models in `src/lib/spotify/model/`.
+- Wired `src/lib/sources/orvalSource.ts` to call the Orval-generated `getUsersSavedTracks({ limit: 50 }, { headers: { Authorization: \`Bearer ${token}\` } })` instead of a hand-written `fetch`.
 
-Au premier chargement, une liste de morceaux est récupérée depuis Spotify. Un extrait de 30 s est joué, et il faut trouver le titre de la chanson parmi trois.
+> **Note:** Both `npm run generate-spotify-client` (Part 1) and `npx orval` (Part 2) write to `src/lib/spotify/model/`. Currently the directory contains the Orval-generated output so `src/lib/spotify/api/` compiles cleanly with `tsc --noEmit`. Re-run `npm run generate-spotify-client` at any time to inspect the custom generator's 90 files (and `npx orval` afterwards to restore the full API client).
 
-## Choisir la source des morceaux
+## What to Remember from This Case Study
 
-L'API officielle de Spotify demande désormais un compte Premium au propriétaire de l'application. Le jeu peut donc récupérer ses morceaux de trois façons, interchangeables grâce au pattern **Strategy** (`src/lib/sources`) :
+1. **OpenAPI is an industrial metamodel** for HTTP REST APIs (endpoints, HTTP methods, request/response schemas, status codes) — one spec acts as the single source of truth between backend and frontend.
+2. **M2T transformation in practice:** writing `generate-spotify-client.js` is literally an M2T transformation from the OpenAPI AST (`openapi.json`) to TypeScript concrete syntax — recursive traversal + symbol/import tracking (`imports` `Set`).
+3. **Don't reinvent the wheel in production:** tools like **Orval** (or OpenAPI Generator) turn the same OpenAPI model into fully typed HTTP clients + React Query / SWR hooks + mocks with zero manual boilerplate, eliminating client/server contract drift.
 
-| `VITE_TRACK_SOURCE` | Source | Compte / token |
-|---|---|---|
-| `playlist` (défaut) | Playlist Spotify **publique**, lue par le serveur de dev (`server/spotify.ts`, inspiré de [SpotAPI](https://github.com/Aran404/SpotAPI)) | Aucun |
-| `spotify-api` | Titres likés via l'API officielle, appelée avec `fetch` | `VITE_SPOTIFY_TOKEN` + app Spotify Premium |
-| `orval` | Titres likés via le client typé généré par orval depuis `openapi.json` | `VITE_SPOTIFY_TOKEN` + app Spotify Premium |
+## How to Run
 
-La source se choisit avec le **sélecteur en haut de la page**, et le choix est mémorisé dans le navigateur. Le token, l'URL de la playlist et la source par défaut se règlent dans `.env.local` : `cp .env.example .env.local`, remplis-le, puis relance `npm run dev`.
+```bash
+# 1. Run the custom M2T TypeScript model generator (Part 1)
+npm run generate-spotify-client
 
-Chaque source implémente l'interface `TrackSource` (`fetchTracks`, `getPreviewUrl`, `getCoverUrl`) et renvoie des `Track` au même format : le jeu (`src/App.tsx`) ne sait pas d'où viennent les morceaux. Pour ajouter une source, crée une implémentation puis déclare-la dans `src/lib/sources/index.ts`.
+# 2. Run Orval to generate the full typed API client + models (Part 2)
+npx orval
 
-- **`playlist`** : l'extrait vient de Spotify et la pochette est chargée à la demande. Les routes `/api/playlists/:id` et `/api/tracks/:id/cover` n'existent qu'avec `npm run dev`. Ce n'est pas une API officielle : si Spotify modifie ses pages, il faudra adapter `server/spotify.ts`. Pour jouer avec tes titres likés, ajoute-les à une playlist publique.
-- **`spotify-api` / `orval`** : Spotify ne fournit plus de `preview_url`, donc l'extrait est cherché sur Deezer (par ISRC, puis par recherche texte). Pour regénérer le client orval : `npx orval`.
+# 3. Type-check the whole app + generated client
+npx tsc --noEmit
 
-## Les technos
+# 4. Run the Blind-Test dev server (default 'playlist' source works without a Spotify token)
+npm run dev
+```
 
-- application : React, Typescript, react-query
-- tooling: pnpm, vite, prettier
-
-## How to contribute
-
-Sur la branche `main` se trouve l'état initial du dojo. Les dépendances utiles tout au long du dojo sont déjà installées.
-
-Les branches `correction/xxx` proposent une correction à différentes étapes.
+*(Note: if `vite` complains about `esbuild` postinstall scripts being blocked by npm config, run `npm rebuild esbuild` or `npm install-scripts approve esbuild`.)*
